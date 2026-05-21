@@ -15,6 +15,11 @@ const getDashboardStats = async (_req, res) => {
     const [[{ total_hospitals }]] = await promisePool.query(
       'SELECT COUNT(*) as total_hospitals FROM hospitals'
     );
+    let total_blood_banks = 0;
+    try {
+      const [[r]] = await promisePool.query('SELECT COUNT(*) as c FROM blood_banks WHERE is_active = 1');
+      total_blood_banks = r?.c || 0;
+    } catch (e) { /* blood_banks table may not exist */ }
     const [[{ total_requests }]] = await promisePool.query(
       'SELECT COUNT(*) as total_requests FROM requests'
     );
@@ -30,6 +35,7 @@ const getDashboardStats = async (_req, res) => {
     );
     const totalUnits = stockStats.reduce((sum, entry) => sum + entry.units_available, 0);
     const lowStock = stockStats.filter(entry => entry.units_available <= LOW_STOCK_THRESHOLD);
+    const stockWithLow = stockStats.map(s => ({ ...s, low_stock: s.units_available <= LOW_STOCK_THRESHOLD }));
 
     const campStats = await campService.getCampStats();
 
@@ -57,10 +63,11 @@ const getDashboardStats = async (_req, res) => {
         donors: total_donors,
         patients: total_patients,
         hospitals: total_hospitals,
+        bloodBanks: total_blood_banks,
         requests: total_requests,
         pendingRequests: pending_requests,
         pendingHospitalRequests: hospital_pending,
-        stock: stockStats,
+        stock: stockWithLow,
         totalUnits,
         lowStock,
         camps: campStats,
@@ -368,7 +375,10 @@ const updateHospitalRequestStatus = async (req, res) => {
       return res.json({ success: true, message: 'Status already set' });
     }
 
-    if (status === 'Approved' || status === 'Fulfilled') {
+    // Only deduct stock when actually fulfilled.
+    // Approving a hospital request should not change inventory; otherwise it can be deducted twice
+    // if the same request is later fulfilled.
+    if (status === 'Fulfilled') {
       const connection = await getConnection();
       try {
         await connection.beginTransaction();
@@ -578,6 +588,41 @@ const getCampRegistrations = async (req, res) => {
 };
 
 // ==================
+// Approve camp participant (Admin)
+// ==================
+const approveCampParticipant = async (req, res) => {
+  try {
+    const { id } = req.params;
+
+    const [existing] = await promisePool.execute(
+      'SELECT id, camp_id, donor_id, status FROM camp_registrations WHERE id = ?',
+      [id]
+    );
+
+    if (existing.length === 0) {
+      return res.status(404).json({ success: false, message: 'Registration not found' });
+    }
+
+    await promisePool.execute(
+      'UPDATE camp_registrations SET status = ? WHERE id = ?',
+      ['Confirmed', id]
+    );
+
+    await createNotification({
+      recipientType: 'donor',
+      recipientId: existing[0].donor_id,
+      title: 'Camp participation confirmed',
+      message: 'Your participation in the blood donation camp has been confirmed by the admin.'
+    });
+
+    res.json({ success: true, message: 'Participant approved successfully' });
+  } catch (error) {
+    console.error('Approve participant error:', error);
+    res.status(500).json({ success: false, message: 'Unable to approve participant' });
+  }
+};
+
+// ==================
 // Get camp registration stats (Admin)
 // ==================
 const getCampRegistrationStats = async (req, res) => {
@@ -636,6 +681,7 @@ module.exports = {
   fulfillHospitalRequest,
   rejectHospitalRequest,
   getCampRegistrations,
-  getCampRegistrationStats
+  getCampRegistrationStats,
+  approveCampParticipant
 };
 

@@ -122,6 +122,29 @@ const registerForCamp = async (req, res) => {
       });
     }
 
+    // Check donor eligibility: age 18-60, 90 days since last donation
+    const [donorRows] = await promisePool.execute(
+      'SELECT age, last_donation_date FROM donors WHERE donor_id = ?',
+      [donor_id]
+    );
+    if (donorRows.length > 0) {
+      const d = donorRows[0];
+      if (d.age < 18 || d.age > 60) {
+        return res.status(400).json({ success: false, message: 'Donors must be 18-60 years old' });
+      }
+      if (d.last_donation_date) {
+        const lastDonation = new Date(d.last_donation_date);
+        const minNextDate = new Date(lastDonation);
+        minNextDate.setDate(minNextDate.getDate() + 90);
+        if (new Date() < minNextDate) {
+          return res.status(400).json({
+            success: false,
+            message: `You can donate again after ${minNextDate.toLocaleDateString()} (90 days from last donation)`
+          });
+        }
+      }
+    }
+
     // Check if camp exists and is upcoming
     const [camps] = await promisePool.execute(
       `SELECT id, date, start_time, end_time, max_slots 
@@ -240,6 +263,74 @@ const getMyCampRegistrations = async (req, res) => {
 };
 
 // ==================
+// Get matching blood requests for donor (Pending, matches donor blood group)
+// ==================
+const getMatchingRequests = async (req, res) => {
+  try {
+    const donor_id = req.user.id;
+
+    const [donors] = await promisePool.execute(
+      'SELECT blood_group, city, state FROM donors WHERE donor_id = ? AND is_active = 1',
+      [donor_id]
+    );
+
+    if (donors.length === 0) {
+      return res.status(404).json({ success: false, message: 'Donor not found' });
+    }
+
+    const bloodGroup = donors[0].blood_group;
+
+    const [requests] = await promisePool.execute(
+      `SELECT r.request_id, r.blood_group, r.quantity, r.hospital_name, r.urgency, r.status, r.request_date
+       FROM requests r
+       WHERE r.blood_group = ? AND r.status = 'Pending'
+       ORDER BY FIELD(r.urgency, 'Emergency', 'High', 'Medium', 'Low'), r.request_date DESC
+       LIMIT 10`,
+      [bloodGroup]
+    );
+
+    res.json({ success: true, data: requests });
+  } catch (error) {
+    console.error('Get matching requests error:', error);
+    res.status(500).json({ success: false, message: 'Server error' });
+  }
+};
+
+// ==================
+// Cancel camp registration (Protected)
+// ==================
+const cancelCampRegistration = async (req, res) => {
+  try {
+    const donor_id = req.user.id;
+    const { id } = req.params;
+
+    const [existing] = await promisePool.execute(
+      'SELECT cr.id, cr.camp_id, c.date, c.camp_name FROM camp_registrations cr JOIN camps c ON cr.camp_id = c.id WHERE cr.id = ? AND cr.donor_id = ?',
+      [id, donor_id]
+    );
+
+    if (existing.length === 0) {
+      return res.status(404).json({ success: false, message: 'Registration not found' });
+    }
+
+    const campDate = new Date(existing[0].date);
+    if (campDate < new Date()) {
+      return res.status(400).json({ success: false, message: 'Cannot cancel past camp registration' });
+    }
+
+    await promisePool.execute(
+      'UPDATE camp_registrations SET status = ? WHERE id = ? AND donor_id = ?',
+      ['Cancelled', id, donor_id]
+    );
+
+    res.json({ success: true, message: 'Registration cancelled successfully' });
+  } catch (error) {
+    console.error('Cancel camp registration error:', error);
+    res.status(500).json({ success: false, message: 'Server error' });
+  }
+};
+
+// ==================
 // Check if donor is registered for a camp (Protected)
 // ==================
 const checkCampRegistration = async (req, res) => {
@@ -269,5 +360,7 @@ module.exports = {
   getDonationHistory,
   registerForCamp,
   getMyCampRegistrations,
-  checkCampRegistration
+  cancelCampRegistration,
+  checkCampRegistration,
+  getMatchingRequests
 };

@@ -100,9 +100,35 @@ const authenticatePatient = async (req, res, next) => {
   }
 };
 
+// Middleware to verify blood bank role
+const authenticateBloodBank = async (req, res, next) => {
+  try {
+    const [rows] = await promisePool.execute(
+      'SELECT * FROM blood_banks WHERE id = ? AND is_active = 1',
+      [req.user.id]
+    );
+
+    if (rows.length === 0) {
+      return res.status(403).json({ 
+        success: false, 
+        message: 'Blood bank access required' 
+      });
+    }
+
+    req.bloodBank = rows[0];
+    next();
+  } catch (error) {
+    return res.status(500).json({ 
+      success: false, 
+      message: 'Server error' 
+    });
+  }
+};
+
 module.exports = {
   authenticateToken,
   authenticateAdmin,
   authenticateDonor,
-  authenticatePatient
+  authenticatePatient,
+  authenticateBloodBank
 }; 

@@ -31,5 +31,6 @@ router.put('/hospital-requests/:id/reject', adminController.rejectHospitalReques
 // Camp registrations
 router.get('/camp-registrations', adminController.getCampRegistrations);
 router.get('/camp-registrations/:camp_id/stats', adminController.getCampRegistrationStats);
+router.put('/camp-registrations/:id/approve', adminController.approveCampParticipant);
 
 module.exports = router; 

@@ -91,7 +91,7 @@ const userLogin = async (req, res) => {
     }
 
     // If not found in either table or password doesn't match
-    return res.status(404).json({
+    return res.status(401).json({
       success: false,
       message: 'Invalid credentials or account not found'
     });
